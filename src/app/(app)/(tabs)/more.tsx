@@ -197,7 +197,7 @@ export default function More() {
         <View style={styles.modalBackdrop}>
           <View style={[styles.modalCard, { backgroundColor: colors.card }]}>
             <Text style={[type.heading, { color: colors.danger }]}>Confirm account deletion</Text>
-            <Text style={[type.body, { color: colors.muted }]}>Enter your 4-digit PIN to permanently delete your account and your children's data.</Text>
+            <Text style={[type.body, { color: colors.muted }]}>Enter your 4-digit PIN to permanently delete your account and your children&apos;s data.</Text>
             <TextInput
               style={[styles.pinInput, { color: colors.text, backgroundColor: colors.mutedBg }]}
               value={deletePin} onChangeText={(v) => setDeletePin(v.replace(/\D/g, "").slice(0, 4))}

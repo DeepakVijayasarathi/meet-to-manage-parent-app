@@ -28,10 +28,16 @@
         "android.permission.MODIFY_AUDIO_SETTINGS",
         "android.permission.RECORD_AUDIO",
         "android.permission.USE_BIOMETRIC",
+        "android.permission.USE_FINGERPRINT",
+        "android.permission.CAMERA",
+        "android.permission.MODIFY_AUDIO_SETTINGS",
+        "android.permission.RECORD_AUDIO",
+        "android.permission.USE_BIOMETRIC",
         "android.permission.USE_FINGERPRINT"
       ],
       "package": "cloud.meettomanage.parent",
-      "versionCode": 10
+      "versionCode": 10,
+      "googleServicesFile": "./google-services.json"
     },
     "web": {
       "output": "server",
@@ -102,6 +108,12 @@
         "projectId": "d9073293-965b-46f7-b601-7598fd2bb67b"
       }
     },
-    "owner": "karthi0106"
+    "owner": "karthi0106",
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/d9073293-965b-46f7-b601-7598fd2bb67b"
+    }
   }
 }
