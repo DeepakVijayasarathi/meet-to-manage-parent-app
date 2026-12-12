@@ -2,7 +2,7 @@ import Feather from "@expo/vector-icons/Feather";
 import { useQuery } from "@tanstack/react-query";
 import { Camera } from "expo-camera";
 import { Stack, router, useLocalSearchParams } from "expo-router";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, Alert, BackHandler, Linking, Platform, Pressable, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -13,6 +13,8 @@ import type { ApiJitsiJoin } from "@/api/types";
 import { CelebrationOverlay, ClassroomPanel, QuizOverlay, type Snap } from "@/components/classroom/ClassroomPanel";
 import { PreJoin } from "@/components/classroom/PreJoin";
 import { JitsiRoom } from "@/components/JitsiRoom";
+import { WebClassroom } from "@/components/WebClassroom";
+import { useAppConfig } from "@/state/appConfig";
 import { useKeyboardHeight } from "@/components/keyboard";
 import { useClassroom } from "@/lib/useClassroom";
 import { useNow } from "@/lib/useNow";
@@ -27,6 +29,21 @@ type Permission = "checking" | "granted" | "denied";
  * signed join token, rendered by the Jitsi Meet React Native SDK (see JitsiRoom).
  */
 export default function LiveClass() {
+  const { webBaseUrl } = useAppConfig();
+  const { id } = useLocalSearchParams<{ id: string }>();
+  const origin = useMemo(() => {
+    try {
+      const url = webBaseUrl ? new URL(webBaseUrl) : null;
+      return url?.protocol === "https:" ? url.origin : null;
+    } catch { return null; }
+  }, [webBaseUrl]);
+  // On phones the class opens in the academy's own classroom screen (like the website); Jitsi's
+  // page is only the fallback when the academy has no secure website configured for the app.
+  if (Platform.OS !== "web" && origin) return <WebClassroom origin={origin} sessionId={id} />;
+  return <JitsiClassic />;
+}
+
+function JitsiClassic() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
   const session = useRequiredSession();
