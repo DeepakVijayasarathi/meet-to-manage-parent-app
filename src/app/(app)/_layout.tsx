@@ -38,6 +38,7 @@ export default function AppLayout() {
         <Stack.Screen name="live/[id]" options={{ headerShown: false, presentation: "fullScreenModal" }} />
       </Stack.Protected>
       <Stack.Protected guard={enabled("classes") && enabled("rewards")}><Stack.Screen name="rewards" options={{ title: "Stars & badges" }} /></Stack.Protected>
+      <Stack.Screen name="game-center" options={{ title: "Game Center" }} />
       <Stack.Screen name="games" options={{ title: "Learning games" }} />
       <Stack.Screen name="leaderboard" options={{ title: "XP leaderboard" }} />
       <Stack.Protected guard={enabled("enrollment")}><Stack.Screen name="enrollment" options={{ title: "Enrollment" }} /></Stack.Protected>

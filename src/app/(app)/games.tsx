@@ -1,5 +1,6 @@
 import Feather from "@expo/vector-icons/Feather";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useLocalSearchParams } from "expo-router";
 import { useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 
@@ -23,7 +24,13 @@ export default function Games() {
   const family = (children.data ?? []).filter((c) => c.isActive);
   const [picked, setPicked] = useState<string | null>(null);
   const childId = picked && family.some((c) => c.id === picked) ? picked : family[0]?.id;
-  const [game, setGame] = useState<LearningGame | null>(null);
+  const [chosen, setChosen] = useState<LearningGame | null>(null);
+  // The Game Center links straight into a game with ?slug=...; that game opens until the child leaves it.
+  const { slug } = useLocalSearchParams<{ slug?: string }>();
+  const [left, setLeft] = useState<string | null>(null);
+  const linked = slug && slug !== left ? games.find((g) => g.slug === slug) ?? null : null;
+  const game = chosen ?? linked;
+  const setGame = (g: LearningGame | null) => { setChosen(g); if (!g && slug) setLeft(slug); };
   const [round, setRound] = useState(0);
   const [reward, setReward] = useState<GameCompletionResult | "saving" | "failed" | null>(null);
 
