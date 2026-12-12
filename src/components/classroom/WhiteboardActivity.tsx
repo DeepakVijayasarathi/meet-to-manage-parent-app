@@ -1,69 +1,57 @@
 // Native port of the web classroom's WhiteboardActivity: the academy's drag & drop, tag & match
-// and hotspot activities, the learning-plugin mini-games and H5P content — opened over the
-// board, following whatever the teacher picks (hub board ops "activity" / "activitySelection").
+// and hotspot activities and the platform's Learning Games — opened over the board, following
+// whatever the teacher picks (hub board ops "activity" / "activitySelection").
 import Feather from "@expo/vector-icons/Feather";
-import { useEffect, useMemo, useRef, useState, type ComponentRef } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View, type GestureResponderEvent } from "react-native";
-import Animated, { FadeIn, ZoomIn } from "react-native-reanimated";
-import { WebView } from "react-native-webview";
+import { useEffect, useRef, useState, type ComponentRef } from "react";
+import { Pressable, ScrollView, StyleSheet, Text, View, type GestureResponderEvent } from "react-native";
+import Animated, { ZoomIn } from "react-native-reanimated";
 
 import type { ApiActivityItem, ApiWhiteboardActivity } from "@/api/classroom";
+import { GamePicker } from "@/components/games/GamePicker";
+import { GamePlayer } from "@/components/games/GamePlayers";
 import type { ActivitySelection } from "@/lib/board";
-import { LEARNING_PLUGINS, normalizeH5pUrl, pluginGame, type LearningPlugin } from "@/lib/learningPlugins";
+import { useLearningCatalog } from "@/lib/useLearningCatalog";
 import { brand, fonts, radius, space, type, useColors } from "@/lib/theme";
 
-type Source = "class" | "plugins" | "h5p";
+type Source = "class" | "plugins";
 
-/** Text-to-speech when the native module is in this build; silent otherwise (never crashes a class). */
-function say(text: string) {
-  try {
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const Speech = require("expo-speech") as typeof import("expo-speech");
-    Speech.stop();
-    Speech.speak(text, { rate: 0.82, pitch: 1.08 });
-  } catch {
-    /* expo-speech not in this native build yet */
-  }
+/** An older teacher client may still send "h5p": that tab is gone, so it falls back to the class activities. */
+function sourceOf(selection: ActivitySelection): Source {
+  return (selection as { source?: string }).source === "plugins" ? "plugins" : "class";
 }
 
 export function WhiteboardActivity({ activities, selection, onClose, onComplete }: {
   activities: ApiWhiteboardActivity[];
-  /** The teacher's pick, synced over the hub. */
+  /** The teacher's pick, synced over the hub. `pluginId` carries the chosen game's slug. */
   selection: ActivitySelection;
   onClose: () => void;
   onComplete: () => void;
 }) {
   const colors = useColors();
-  const sel = selection as { source?: Source; pluginId?: string; h5pUrl?: string };
-  const [source, setSource] = useState<Source>(sel.source ?? "class");
-  const [plugin, setPlugin] = useState<LearningPlugin | null>(null);
+  const { games, subjects } = useLearningCatalog();
+  const [source, setSource] = useState<Source>(sourceOf(selection));
+  const [slug, setSlug] = useState<string | null>((selection as { pluginId?: string }).pluginId ?? null);
   const [activeId, setActiveId] = useState(activities[0]?.id);
-  const [query, setQuery] = useState("");
 
   // Follow the teacher's choice after commit. Updating state while rendering
   // caused an avoidable second render and visible sheet jumps on slower phones.
   useEffect(() => {
-    const next = selection as { source?: Source; pluginId?: string };
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    setSource(next.source ?? "class");
-    setPlugin(next.pluginId ? LEARNING_PLUGINS.find((p) => p.id === next.pluginId) ?? null : null);
+    setSource(sourceOf(selection));
+    setSlug((selection as { pluginId?: string }).pluginId ?? null);
   }, [selection]);
   const active = activities.find((a) => a.id === activeId) ?? activities[0];
-  const h5pUrl = sel.h5pUrl ? normalizeH5pUrl(sel.h5pUrl) : "";
-  const plugins = useMemo(
-    () => LEARNING_PLUGINS.filter((p) => `${p.name} ${p.category}`.toLowerCase().includes(query.toLowerCase())),
-    [query],
-  );
+  const game = slug ? games.find((g) => g.slug === slug) ?? null : null;
 
   return (
     <Animated.View entering={ZoomIn.duration(250)} style={[styles.sheet, { backgroundColor: colors.card, borderColor: colors.border }]}>
       <View style={styles.head}>
         <View style={[styles.sources, { backgroundColor: colors.mutedBg }]}>
-          {(["class", "plugins", "h5p"] as const).map((s) => (
-            <Pressable key={s} onPress={() => { setSource(s); setPlugin(null); }} accessibilityRole="tab" accessibilityState={{ selected: source === s }}
+          {(["class", "plugins"] as const).map((s) => (
+            <Pressable key={s} onPress={() => { setSource(s); setSlug(null); }} accessibilityRole="tab" accessibilityState={{ selected: source === s }}
               style={[styles.source, source === s && { backgroundColor: colors.card }]}>
               <Text style={[styles.sourceText, { color: source === s ? colors.primaryInk : colors.muted }]}>
-                {s === "class" ? "Activities" : s === "plugins" ? "Games" : "H5P"}
+                {s === "class" ? "Activities" : `Learning Games (${games.length})`}
               </Text>
             </Pressable>
           ))}
@@ -96,41 +84,23 @@ export function WhiteboardActivity({ activities, selection, onClose, onComplete 
           </>
         )}
 
-        {source === "plugins" && (plugin ? (
+        {source === "plugins" && (game ? (
           <View style={{ gap: space.md }}>
-            <Pressable onPress={() => setPlugin(null)} style={styles.back} accessibilityRole="button">
+            <Pressable onPress={() => setSlug(null)} style={styles.back} accessibilityRole="button">
               <Feather name="arrow-left" size={14} color={colors.primaryInk} />
               <Text style={[styles.pillText, { color: colors.primaryInk }]}>All games</Text>
             </Pressable>
-            {pluginGame(plugin) === "phonics" ? <Phonics key={plugin.id} title={plugin.name} onComplete={onComplete} />
-              : pluginGame(plugin) === "abacus" ? <Abacus key={plugin.id} title={plugin.name} onComplete={onComplete} />
-              : <Challenge key={plugin.id} plugin={plugin} onComplete={onComplete} />}
+            <Text style={[type.heading, { color: colors.text, textAlign: "center" }]}>{game.title}</Text>
+            <GamePlayer key={game.slug} game={game} onFinish={onComplete} />
           </View>
         ) : (
-          <View style={{ gap: space.sm }}>
-            <TextInput value={query} onChangeText={setQuery} placeholder="Search phonics, abacus, art, coding…" placeholderTextColor={colors.muted}
-              style={[styles.search, { backgroundColor: colors.mutedBg, color: colors.text }]} />
-            {plugins.map((p) => (
-              <Pressable key={p.id} onPress={() => setPlugin(p)} accessibilityRole="button"
-                style={({ pressed }) => [styles.pluginRow, { borderColor: colors.border }, pressed && { backgroundColor: colors.mutedBg }]}>
-                <Text style={styles.pluginEmoji}>{p.emoji}</Text>
-                <View style={{ flex: 1 }}>
-                  <Text style={[styles.pluginName, { color: colors.text }]} numberOfLines={1}>{p.name}</Text>
-                  <Text style={[type.caption, { color: colors.muted }]}>{p.type === "resource" ? "Resource" : p.type === "game" ? "Game" : "Game + resource"}</Text>
-                </View>
-                <Feather name="chevron-right" size={16} color={colors.muted} />
-              </Pressable>
-            ))}
-          </View>
-        ))}
-
-        {source === "h5p" && (h5pUrl ? (
-          <View style={[styles.h5p, { borderColor: colors.border }]}>
-            <WebView source={{ uri: h5pUrl }} originWhitelist={["https://*"]} javaScriptEnabled domStorageEnabled
-              mediaPlaybackRequiresUserAction={false} allowsInlineMediaPlayback style={{ flex: 1 }} />
-          </View>
-        ) : (
-          <Empty icon="external-link" title="Waiting for your teacher" body="When your teacher shares an H5P activity, it opens here." />
+          <>
+            <View style={[styles.info, { backgroundColor: colors.primarySoft }]}>
+              <Feather name="play-circle" size={16} color={colors.primaryInk} />
+              <Text style={[type.caption, { color: colors.textSoft, flex: 1 }]}>Present a learning game. Your teacher picks one and it opens for everyone.</Text>
+            </View>
+            <GamePicker games={games} subjects={subjects} onPick={(g) => setSlug(g.slug)} />
+          </>
         ))}
       </ScrollView>
     </Animated.View>
@@ -328,117 +298,6 @@ function Hotspot({ prompt, items, onComplete }: { prompt: string; items: ApiActi
   );
 }
 
-const PHONICS = [
-  { sound: "B says buh, like ball", answer: "B", choices: ["B", "D", "P"] },
-  { sound: "M says mmm, like moon", answer: "M", choices: ["N", "M", "W"] },
-  { sound: "S says sss, like sun", answer: "S", choices: ["C", "Z", "S"] },
-  { sound: "F says fff, like fish", answer: "F", choices: ["V", "T", "F"] },
-  { sound: "A says ah, like apple", answer: "A", choices: ["E", "O", "A"] },
-];
-
-function Phonics({ title, onComplete }: { title: string; onComplete: () => void }) {
-  const colors = useColors();
-  const [round, setRound] = useState(0);
-  const [score, setScore] = useState(0);
-  const [message, setMessage] = useState("");
-  useOnceComplete(score === 5, onComplete);
-  const item = PHONICS[round % PHONICS.length];
-  if (score === 5) return <Done message="Five sounds matched — fantastic phonics!" />;
-  function answer(letter: string) {
-    if (letter !== item.answer) { setMessage("Try again — listen closely!"); say(item.sound); return; }
-    setScore((s) => s + 1);
-    setMessage("Correct! ⭐");
-    setTimeout(() => { setRound((r) => r + 1); setMessage(""); }, 650);
-  }
-  return (
-    <View style={styles.game}>
-      <Text style={[styles.gameTag, { color: colors.primaryInk }]}>{title} · {score}/5</Text>
-      <Text style={[styles.gameTitle, { color: colors.text }]}>Which letter makes this sound?</Text>
-      <Pressable onPress={() => say(item.sound)} style={styles.listen} accessibilityRole="button">
-        <Feather name="volume-2" size={18} color="#FFFFFF" /><Text style={styles.listenText}>Listen</Text>
-      </Pressable>
-      <View style={styles.wrap}>
-        {item.choices.map((c) => (
-          <Pressable key={c} onPress={() => answer(c)} accessibilityRole="button" style={[styles.letter, { borderColor: colors.border, backgroundColor: colors.card }]}>
-            <Text style={[styles.letterText, { color: colors.text }]}>{c}</Text>
-          </Pressable>
-        ))}
-      </View>
-      <Text style={[styles.message, { color: colors.text }]}>{message}</Text>
-    </View>
-  );
-}
-
-function Abacus({ title, onComplete }: { title: string; onComplete: () => void }) {
-  const colors = useColors();
-  const [target, setTarget] = useState(() => Math.floor(Math.random() * 9) + 1);
-  const [moved, setMoved] = useState<Set<number>>(new Set());
-  const [score, setScore] = useState(0);
-  const [message, setMessage] = useState("");
-  useOnceComplete(score === 5, onComplete);
-  if (score === 5) return <Done message="Five numbers built — amazing abacus work!" />;
-  const toggle = (i: number) => setMoved((m) => { const n = new Set(m); if (n.has(i)) n.delete(i); else n.add(i); return n; });
-  function check() {
-    if (moved.size !== target) { setMessage(`You moved ${moved.size}. Try showing ${target}.`); return; }
-    setScore((s) => s + 1);
-    setMessage("Correct! ⭐");
-    setTimeout(() => { setTarget(Math.floor(Math.random() * 9) + 1); setMoved(new Set()); setMessage(""); }, 650);
-  }
-  return (
-    <View style={styles.game}>
-      <Text style={[styles.gameTag, { color: colors.primaryInk }]}>{title} · {score}/5</Text>
-      <Text style={[styles.gameTitle, { color: colors.text }]}>Move {target} beads</Text>
-      <Pressable onPress={() => say(`Move ${target} beads`)} style={styles.hear} accessibilityRole="button">
-        <Feather name="volume-2" size={14} color={colors.primaryInk} /><Text style={[styles.pillText, { color: colors.primaryInk }]}>Hear number</Text>
-      </Pressable>
-      <View style={styles.frame}>
-        {[0, 1].map((row) => (
-          <View key={row} style={styles.rod}>
-            {[0, 1, 2, 3, 4].map((col) => {
-              const i = row * 5 + col;
-              const on = moved.has(i);
-              return <Pressable key={i} onPress={() => toggle(i)} accessibilityRole="button" accessibilityState={{ selected: on }}
-                style={[styles.bead, { backgroundColor: on ? "#7C3AED" : "#F97316", transform: [{ translateX: on ? 14 : 0 }] }]} />;
-            })}
-          </View>
-        ))}
-      </View>
-      <Pressable onPress={check} style={styles.listen} accessibilityRole="button"><Text style={styles.listenText}>Check {moved.size} beads</Text></Pressable>
-      <Text style={[styles.message, { color: colors.text }]}>{message}</Text>
-    </View>
-  );
-}
-
-const QUICK_TASKS = ["Show one example to the class.", "Explain this skill in your own words.", "Work with a partner and create a mini challenge.", "Demonstrate the skill without speaking.", "Name three places this skill is useful."];
-
-function Challenge({ plugin, onComplete }: { plugin: LearningPlugin; onComplete: () => void }) {
-  const colors = useColors();
-  const [task, setTask] = useState(0);
-  const [done, setDone] = useState(false);
-  if (done) return <Done message={`${plugin.name} challenge complete!`} />;
-  return (
-    <View style={styles.game}>
-      <Text style={{ fontSize: 40 }}>{plugin.emoji}</Text>
-      <Text style={[styles.gameTitle, { color: colors.text }]}>{plugin.name}</Text>
-      <Animated.View entering={FadeIn} key={task} style={[styles.task, { backgroundColor: colors.primarySoft }]}>
-        <Text style={[styles.gameTag, { color: colors.primaryInk }]}>Class challenge</Text>
-        <Text style={[styles.taskText, { color: colors.text }]}>{QUICK_TASKS[task]}</Text>
-      </Animated.View>
-      <View style={styles.wrap}>
-        <Pressable onPress={() => say(`${plugin.name}. ${QUICK_TASKS[task]}`)} style={[styles.outline, { borderColor: colors.border }]} accessibilityRole="button">
-          <Feather name="volume-2" size={14} color={colors.text} /><Text style={[styles.pillText, { color: colors.text }]}>Hear it</Text>
-        </Pressable>
-        <Pressable onPress={() => setTask((t) => (t + 1) % QUICK_TASKS.length)} style={[styles.outline, { borderColor: colors.border }]} accessibilityRole="button">
-          <Feather name="shuffle" size={14} color={colors.text} /><Text style={[styles.pillText, { color: colors.text }]}>New challenge</Text>
-        </Pressable>
-        <Pressable onPress={() => { setDone(true); onComplete(); }} style={styles.listen} accessibilityRole="button">
-          <Feather name="check" size={14} color="#FFFFFF" /><Text style={styles.listenText}>Mark complete</Text>
-        </Pressable>
-      </View>
-    </View>
-  );
-}
-
 const styles = StyleSheet.create({
   sheet: { ...StyleSheet.absoluteFill, borderRadius: radius.lg, borderWidth: 1, padding: space.md, gap: space.md, zIndex: 5 },
   head: { flexDirection: "row", alignItems: "center", gap: space.sm },
@@ -448,6 +307,7 @@ const styles = StyleSheet.create({
   pill: { borderRadius: radius.pill, paddingHorizontal: 12, paddingVertical: 7, maxWidth: 200 },
   pillText: { fontFamily: fonts.semibold, fontSize: 12 },
   back: { flexDirection: "row", alignItems: "center", gap: 4 },
+  info: { flexDirection: "row", alignItems: "center", gap: space.sm, borderRadius: radius.md, padding: space.md },
   instruction: { fontFamily: fonts.semibold, fontSize: 14, textAlign: "center" },
   wrap: { flexDirection: "row", flexWrap: "wrap", justifyContent: "center", gap: space.md },
   piece: { borderRadius: radius.md, padding: 10, borderWidth: 2, borderColor: "transparent" },
@@ -455,28 +315,8 @@ const styles = StyleSheet.create({
   target: { minWidth: 58, height: 58, borderRadius: radius.md, borderWidth: 2, borderStyle: "dashed", alignItems: "center", justifyContent: "center", paddingHorizontal: 8 },
   targetText: { fontFamily: fonts.bold, fontSize: 18 },
   ghost: { position: "absolute" },
-  search: { borderRadius: radius.pill, paddingHorizontal: space.lg, paddingVertical: 10, fontFamily: fonts.regular, fontSize: 14 },
-  pluginRow: { flexDirection: "row", alignItems: "center", gap: space.md, borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.md, padding: space.md },
-  pluginEmoji: { fontSize: 26 },
-  pluginName: { fontFamily: fonts.semibold, fontSize: 14 },
-  h5p: { flex: 1, minHeight: 320, borderRadius: radius.md, borderWidth: 1, overflow: "hidden" },
   empty: { flex: 1, alignItems: "center", justifyContent: "center", gap: space.sm, paddingVertical: space.xl },
   emptyIcon: { width: 48, height: 48, borderRadius: 24, alignItems: "center", justifyContent: "center" },
   done: { alignItems: "center", gap: space.sm, paddingVertical: space.xl },
   doneText: { fontFamily: fonts.bold, fontSize: 16, textAlign: "center" },
-  game: { alignItems: "center", gap: space.md },
-  gameTag: { fontFamily: fonts.bold, fontSize: 11, letterSpacing: 1, textTransform: "uppercase" },
-  gameTitle: { fontFamily: fonts.bold, fontSize: 20, textAlign: "center" },
-  listen: { flexDirection: "row", alignItems: "center", gap: 6, backgroundColor: brand.orange, borderRadius: radius.pill, paddingHorizontal: 18, paddingVertical: 10 },
-  listenText: { fontFamily: fonts.bold, fontSize: 14, color: "#FFFFFF" },
-  hear: { flexDirection: "row", alignItems: "center", gap: 4 },
-  letter: { width: 76, height: 76, borderRadius: radius.lg, borderWidth: 2, alignItems: "center", justifyContent: "center" },
-  letterText: { fontFamily: fonts.bold, fontSize: 30 },
-  message: { fontFamily: fonts.semibold, fontSize: 14, minHeight: 20 },
-  frame: { borderWidth: 8, borderColor: "#92400E", backgroundColor: "#FEF3C7", borderRadius: radius.md, padding: 10, gap: 8 },
-  rod: { flexDirection: "row", gap: 6, borderBottomWidth: 4, borderBottomColor: "#B45309", paddingVertical: 4, paddingRight: 16 },
-  bead: { width: 34, height: 34, borderRadius: 12 },
-  task: { alignSelf: "stretch", borderRadius: radius.lg, padding: space.xl, alignItems: "center", gap: space.sm },
-  taskText: { fontFamily: fonts.semibold, fontSize: 17, textAlign: "center" },
-  outline: { flexDirection: "row", alignItems: "center", gap: 6, borderWidth: 1, borderRadius: radius.pill, paddingHorizontal: 14, paddingVertical: 9 },
 });

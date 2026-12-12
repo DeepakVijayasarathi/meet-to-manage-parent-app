@@ -27,6 +27,8 @@ const GROUPS: { title: string; items: Item[] }[] = [
     items: [
       { label: "Homework & tests", detail: "Hand in work and see results", icon: "edit-3", tone: "brand", href: "/homework" as Href, feature: "homework" },
       { label: "Certificates", detail: "Course completion certificates", icon: "award", tone: "success", href: "/certificates" as Href, feature: "certificates" },
+      { label: "Learning games", detail: "Play grammar, phonics, English and abacus games for XP", icon: "play-circle", tone: "brand", href: "/games" as Href },
+      { label: "XP leaderboard", detail: "See how your child ranks across the academy", icon: "award", tone: "warning", href: "/leaderboard" as Href },
       { label: "Stars & badges", detail: "Rewards your child has earned in class", icon: "award", tone: "warning", href: "/rewards" as Href, feature: ["classes", "rewards"] },
       { label: "Progress reports", detail: "Monthly notes from teachers", icon: "file-text", tone: "brand", href: "/reports" as Href, feature: "reports" },
       { label: "Learning resources", detail: "Worksheets and reading books", icon: "book-open", tone: "info", href: "/resources" as Href, feature: "resources" },

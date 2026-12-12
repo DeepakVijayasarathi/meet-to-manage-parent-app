@@ -1,4 +1,5 @@
 import { apiFetch } from "./client";
+import type { GameCategory, LearningGame } from "@/lib/learningGames";
 import type {
   ApiAppConfig, ApiCertificate, ApiChildRewards, ApiClassSession, ApiSchedulePreference, ApiSchedulePreferenceSave, ApiCourseOption, ApiEnrollmentForm, ApiFamilyAssignment, ApiInvoice, ApiMyAccount, ApiJitsiJoin, ApiPaymentMethod, ApiPaymentResult, ApiPendingParentFeedback, ApiNotificationFeed, ApiParentChild, ApiParentDashboard, ApiParentRecording, ApiProgressReport,
   ApiResource, ApiResourcePlayback, ApiSupportTicketDetail, ApiSupportTicketSummary, LoginResponse, MitoChatResponse, MitoChatTurn, MitoProgressResponse, MitoQuizAnswer, MitoQuizQuestion, MitoTodayResponse, SupportTicketCategory,
@@ -219,4 +220,27 @@ export function refreshInvoicePayment(token: string, id: string): Promise<ApiInv
 
 export function getCertificates(token: string): Promise<ApiCertificate[]> {
   return apiFetch("/api/certificates/mine", { token });
+}
+
+// ---- Learning games & XP ----
+export function getLearningGames(token: string): Promise<{ subjects: GameCategory[]; games: LearningGame[] }> {
+  return apiFetch("/api/learning-games", { token });
+}
+
+export interface GameCompletionResult { xpEarned: number; dailyLimitReached: boolean; totalXp: number }
+
+/** Reports a finished game for one of the family's children; the server works out the XP. */
+export function completeLearningGame(token: string, childId: string, gameSlug: string, gameTitle: string, correct: number, total: number): Promise<GameCompletionResult> {
+  return apiFetch<GameCompletionResult>("/api/gamification/game-xp", {
+    token, method: "POST", body: JSON.stringify({ childId, gameSlug, gameTitle, correct, total }),
+  });
+}
+
+export interface XpLeaderboardEntry { rank: number; displayName: string; xp: number; stars: number; gameXp: number; level: number; isMine: boolean }
+export interface XpLeaderboard { entries: XpLeaderboardEntry[]; mine: XpLeaderboardEntry | null }
+
+export function getXpLeaderboard(token: string, childId?: string, top = 20): Promise<XpLeaderboard> {
+  const params = new URLSearchParams({ top: String(top) });
+  if (childId) params.set("childId", childId);
+  return apiFetch<XpLeaderboard>(`/api/gamification/xp-leaderboard?${params}`, { token });
 }
