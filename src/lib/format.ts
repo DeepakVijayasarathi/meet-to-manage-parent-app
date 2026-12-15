@@ -2,7 +2,9 @@
 
 export function formatCurrency(value: number, currency = "INR"): string {
   try {
-    return new Intl.NumberFormat("en-IN", { style: "currency", currency, maximumFractionDigits: 0 }).format(value);
+    // Rupees show whole with lakh grouping; dollars keep cents when there are any, matching the web portal.
+    const inr = currency.toUpperCase() === "INR";
+    return new Intl.NumberFormat(inr ? "en-IN" : "en-US", { style: "currency", currency, maximumFractionDigits: inr || Number.isInteger(value) ? 0 : 2 }).format(value);
   } catch {
     return `${currency} ${Math.round(value).toLocaleString()}`;
   }
