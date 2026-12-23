@@ -4,7 +4,9 @@ import type { Href } from "expo-router";
  * Where a notification tap goes, from the backend's target type and (optional) record id.
  * Unknown targets return null so the tap just marks the item read.
  */
-export function routeForTarget(targetType?: string | null, targetId?: string | null): Href | null {
+export function routeForTarget(targetType?: string | null, rawTargetId?: string | null): Href | null {
+  // A record id is one path segment: encode it so a malformed id can never add segments or a query to the route.
+  const targetId = rawTargetId ? encodeURIComponent(rawTargetId) : rawTargetId;
   switch (targetType) {
     case "homework":
       return "/homework" as Href;

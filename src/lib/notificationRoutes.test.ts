@@ -16,3 +16,8 @@ test("unknown or missing targets go nowhere", () => {
   assert.equal(routeForTarget(null), null);
   assert.equal(routeForTarget("something-new"), null);
 });
+
+test("a record id can never add path segments or a query to the route", () => {
+  assert.equal(routeForTarget("class", "../portal?path=/x"), "/class/..%2Fportal%3Fpath%3D%2Fx");
+  assert.equal(routeForTarget("ticket", "a/b"), "/support/a%2Fb");
+});

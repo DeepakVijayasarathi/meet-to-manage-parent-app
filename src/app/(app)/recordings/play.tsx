@@ -7,7 +7,11 @@ import { space, type, useColors } from "@/lib/theme";
 
 export default function PlayRecording() {
   const colors = useColors();
-  const { url, title } = useLocalSearchParams<{ url: string; title?: string }>();
+  const params = useLocalSearchParams<{ url: string; title?: string }>();
+  const { title } = params;
+  // This screen is reachable by deep link, so only play secure (https) addresses -- never a cleartext or
+  // arbitrary-scheme URL handed in from outside the app.
+  const url = typeof params.url === "string" && /^https:\/\//i.test(params.url) ? params.url : undefined;
   const player = useVideoPlayer(url ?? null, (p) => { p.play(); });
 
   return (

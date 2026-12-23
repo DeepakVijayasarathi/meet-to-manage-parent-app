@@ -8,6 +8,11 @@ module.exports = ({ config }) => {
   const fromEnv = process.env.GOOGLE_SERVICES_JSON;
   const local = path.join(__dirname, "google-services.json");
   const googleServicesFile = fromEnv ?? (fs.existsSync(local) ? "./google-services.json" : undefined);
-  if (!googleServicesFile) return config;
+  if (!googleServicesFile) {
+    // app.json names ./google-services.json statically; leaving that in place when the file is absent makes
+    // prebuild fail instead of skipping push registration as described above.
+    const { googleServicesFile: _missing, ...android } = config.android ?? {};
+    return { ...config, android };
+  }
   return { ...config, android: { ...config.android, googleServicesFile } };
 };

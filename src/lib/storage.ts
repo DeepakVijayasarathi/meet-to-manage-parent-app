@@ -19,5 +19,7 @@ export async function writeItem(key: string, value: string | null): Promise<void
     return;
   }
   if (value === null) await SecureStore.deleteItemAsync(key);
-  else await SecureStore.setItemAsync(key, value);
+  // The session token and the saved sign-in PIN must never leave this phone: "this device only" keeps them out of
+  // iCloud Keychain sync and encrypted backups restored onto another device (iOS; Android ignores this option).
+  else await SecureStore.setItemAsync(key, value, { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY });
 }
