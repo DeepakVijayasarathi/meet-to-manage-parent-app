@@ -1,4 +1,5 @@
 import { apiFetch } from "./client";
+import type { EnrollmentField } from "@/lib/enrollment";
 import type { GameCategory, LearningGame } from "@/lib/learningGames";
 import type {
   ApiAppConfig, ApiCertificate, ApiChildRewards, ApiClassSession, ApiSchedulePreference, ApiSchedulePreferenceSave, ApiCourseOption, ApiEnrollmentForm, ApiFamilyAssignment, ApiInvoice, ApiMyAccount, ApiJitsiJoin, ApiPaymentMethod, ApiPaymentResult, ApiPendingParentFeedback, ApiNotificationFeed, ApiParentChild, ApiParentDashboard, ApiParentRecording, ApiProgressReport,
@@ -123,6 +124,10 @@ export function getMyEnrollmentForms(token: string): Promise<ApiEnrollmentForm[]
 }
 
 /** Answers travel as a JSON document; `childId` fills in details for a child the academy already created. */
+export function getEnrollmentFields(token: string): Promise<EnrollmentField[]> {
+  return apiFetch<EnrollmentField[]>("/api/enrollment-forms/fields", { token });
+}
+
 export function submitEnrollment(token: string, answers: Record<string, unknown>, childId?: string): Promise<ApiEnrollmentForm> {
   return apiFetch<ApiEnrollmentForm>("/api/enrollment-forms", {
     token,

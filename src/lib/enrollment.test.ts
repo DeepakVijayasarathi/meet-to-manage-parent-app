@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { daySlotsComplete, emptyForm, phoneError, realEmail, timeOptionsFor, toAnswers, validateStep } from "./enrollment.ts";
+import { LEGACY_FIELDS, ageFromDob, daySlotsComplete, emptyForm, phoneError, realEmail, timeOptionsFor, toAnswers, validateStep } from "./enrollment.ts";
 
 const now = new Date("2026-10-20T10:00:00Z");
 
@@ -44,4 +44,26 @@ test("answers keep week order, the legacy time bucket and the zone", () => {
 test("mobile-login placeholder emails are never prefilled", () => {
   assert.equal(realEmail("98765@no-email.invalid"), "");
   assert.equal(realEmail(" a@b.com "), "a@b.com");
+});
+
+test("age counts completed years", () => {
+  assert.equal(ageFromDob("2018-10-20", now), 8);
+  assert.equal(ageFromDob("2018-10-21", now), 7);
+  assert.equal(ageFromDob("", now), null);
+});
+
+test("the academy's configured fields decide what is required and what is sent", () => {
+  const fields = [
+    ...LEGACY_FIELDS.filter((f) => f.key === "childName" || f.key === "dob"),
+    { key: "city", label: "City", type: "text" as const, section: "parent" as const, enabled: true, required: true, locked: false },
+    { key: "custom_bus", label: "Bus route", type: "text" as const, section: "student" as const, enabled: true, required: true, locked: false },
+  ];
+  const form = { ...emptyForm("Aarav Kapoor"), dob: "2018-05-01" };
+  assert.deepEqual(validateStep(form, 0, now, fields), { custom_bus: "Bus route is required." });
+  assert.deepEqual(validateStep(form, 1, now, fields), { city: "City is required." });
+  const answers = toAnswers({ ...form, city: "Pune", custom_bus: "12" }, "Asia/Kolkata", fields);
+  assert.equal(answers.city, "Pune");
+  assert.equal(answers.custom_bus, "12");
+  assert.ok(!("schoolName" in answers) && !("alternatePhone" in answers));
+  assert.equal(answers.courseInterest, "");
 });

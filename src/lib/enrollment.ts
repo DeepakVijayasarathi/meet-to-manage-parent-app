@@ -24,6 +24,10 @@ export interface EnrollmentForm {
   emergencyContactName: string;
   emergencyContactPhone: string;
   address: string;
+  alternatePhone: string;
+  city: string;
+  /** Extra questions the platform admin added for this academy. */
+  [custom: `custom_${string}`]: string;
   courseInterest: string;
   batchType: BatchType;
   daysPerWeek: number | null;
@@ -37,13 +41,76 @@ export interface EnrollmentForm {
   consent: boolean;
 }
 
-export type FieldErrors = Partial<Record<keyof EnrollmentForm | "schedule", string>>;
+export type FieldErrors = Record<string, string | undefined>;
+
+// --- configurable fields -----------------------------------------------------------------
+
+export type EnrollmentSection = "student" | "parent" | "other";
+
+/** One configurable question (GET /api/enrollment-forms/fields); the platform admin chooses them per academy. */
+export interface EnrollmentField {
+  key: string;
+  label: string;
+  type: "text" | "phone" | "email" | "date" | "select" | "textarea";
+  section: EnrollmentSection;
+  enabled: boolean;
+  required: boolean;
+  locked: boolean;
+  options?: string[] | null;
+}
+
+const field = (
+  key: string, label: string, type: EnrollmentField["type"], section: EnrollmentSection, required: boolean, options?: string[],
+): EnrollmentField => ({ key, label, type, section, enabled: true, required, locked: key === "childName" || key === "dob", options });
+
+/** The form as it was before it became configurable: used if the academy's list cannot be loaded. */
+export const LEGACY_FIELDS: EnrollmentField[] = [
+  field("childName", "Student's full name", "text", "student", true),
+  field("dob", "Date of birth", "date", "student", true),
+  field("gender", "Gender", "select", "student", true, ["female", "male", "other"]),
+  field("grade", "Grade / class", "text", "student", true),
+  field("schoolName", "Current school", "text", "student", true),
+  field("priorExperience", "Prior experience in this subject", "select", "student", false, ["none", "some", "confident"]),
+  field("parentName", "Parent / guardian name", "text", "parent", true),
+  field("relationship", "Relationship to student", "select", "parent", true, ["mother", "father", "guardian", "other"]),
+  field("parentPhone", "Contact number", "phone", "parent", true),
+  field("parentEmail", "Email", "email", "parent", false),
+  field("emergencyContactName", "Emergency contact name", "text", "parent", true),
+  field("emergencyContactPhone", "Emergency contact number", "phone", "parent", true),
+  field("address", "Home address", "textarea", "parent", false),
+  field("allergies", "Allergies or medical notes", "textarea", "other", false),
+  field("notes", "Anything else we should know?", "textarea", "other", false),
+];
+
+export const fieldsFor = (fields: EnrollmentField[], section: EnrollmentSection) =>
+  fields.filter((f) => f.enabled && f.section === section);
+
+const OPTION_LABELS: Record<string, string> = {
+  female: "Female", male: "Male", other: "Other", mother: "Mother", father: "Father", guardian: "Guardian",
+  none: "Complete beginner", some: "Some exposure", confident: "Confident",
+};
+
+/** Built-in choices are stored as short codes; custom ones are shown as written. */
+export const optionLabel = (key: string, value: string) => (key.startsWith("custom_") ? value : OPTION_LABELS[value] ?? value);
+
+export const answerOf = (form: EnrollmentForm, key: string): string =>
+  String((form as unknown as Record<string, unknown>)[key] ?? "");
+
+/** Completed years on `today` for a yyyy-MM-dd birth date; null when it is missing or in the future. */
+export function ageFromDob(dob: string, today: Date = new Date()): number | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(dob);
+  if (!match) return null;
+  const [, year, month, day] = match.map(Number);
+  const beforeBirthday = today.getMonth() + 1 < month || (today.getMonth() + 1 === month && today.getDate() < day);
+  const age = today.getFullYear() - year - (beforeBirthday ? 1 : 0);
+  return age < 0 ? null : age;
+}
 
 export function emptyForm(childName = ""): EnrollmentForm {
   return {
     childName, dob: "", grade: "", gender: "", schoolName: "", priorExperience: "",
     parentName: "", relationship: "", parentPhone: "", parentEmail: "",
-    emergencyContactName: "", emergencyContactPhone: "", address: "",
+    emergencyContactName: "", emergencyContactPhone: "", address: "", alternatePhone: "", city: "",
     courseInterest: "", batchType: "", daysPerWeek: null, preferredDays: [], dayTimes: {},
     preferredTime: "", startDate: "", allergies: "", notes: "", consent: false,
   };
@@ -154,33 +221,41 @@ export function phoneError(value: string, label: string): string | undefined {
   return undefined;
 }
 
-export function validateStep(form: EnrollmentForm, step: number, now: Date = new Date()): FieldErrors {
+function fieldError(form: EnrollmentForm, f: EnrollmentField, now: Date): string | undefined {
+  const value = answerOf(form, f.key).trim();
+  if (f.key === "childName") return value.length < 2 ? "Enter the student's full name." : undefined;
+  if (f.key === "dob") {
+    if (!value) return `${f.label} is required.`;
+    const age = (now.getTime() - new Date(value).getTime()) / (365.25 * 86_400_000);
+    if (Number.isNaN(age) || age < 0) return `${f.label} must be in the past.`;
+    return age < 1 || age > 18 ? "The student's age must be between 1 and 18." : undefined;
+  }
+  if (!value) {
+    if (!f.required) return undefined;
+    return f.type === "select" ? `Select ${f.label.toLowerCase()}.` : `${f.label} is required.`;
+  }
+  if (f.type === "phone") return phoneError(value, f.label);
+  if (f.type === "email" && !EMAIL_RE.test(value)) return "Enter a valid email address.";
+  if ((f.key === "parentName" || f.key === "emergencyContactName") && value.length < 2) return `${f.label} is required.`;
+  if (f.key === "address" && value.length < 10) return "Enter the full home address (street, city, PIN), or leave it blank.";
+  return undefined;
+}
+
+const SECTION_OF_STEP: EnrollmentSection[] = ["student", "parent", "other"];
+
+export function validateStep(form: EnrollmentForm, step: number, now: Date = new Date(), fields: EnrollmentField[] = LEGACY_FIELDS): FieldErrors {
   const e: FieldErrors = {};
-  if (step === 0) {
-    if (form.childName.trim().length < 2) e.childName = "Enter the student's full name.";
-    if (!form.dob) e.dob = "Date of birth is required.";
-    else {
-      const age = (now.getTime() - new Date(form.dob).getTime()) / (365.25 * 86_400_000);
-      if (Number.isNaN(age) || age < 0) e.dob = "Date of birth must be in the past.";
-      else if (age < 1 || age > 18) e.dob = "The student's age must be between 1 and 18.";
-    }
-    if (!form.gender) e.gender = "Select a gender.";
-    if (!form.grade.trim()) e.grade = "Grade / class is required.";
-    if (!form.schoolName.trim()) e.schoolName = "Current school is required.";
-  } else if (step === 1) {
-    if (form.parentName.trim().length < 2) e.parentName = "Parent / guardian name is required.";
-    if (!form.relationship) e.relationship = "Select your relationship to the student.";
-    const parentPhone = phoneError(form.parentPhone, "Contact number");
-    if (parentPhone) e.parentPhone = parentPhone;
-    if (form.parentEmail.trim() && !EMAIL_RE.test(form.parentEmail.trim())) e.parentEmail = "Enter a valid email address.";
-    if (form.emergencyContactName.trim().length < 2) e.emergencyContactName = "Emergency contact name is required.";
-    const emergency = phoneError(form.emergencyContactPhone, "Emergency contact number");
-    if (emergency) e.emergencyContactPhone = emergency;
-    else if (!parentPhone && digits(form.emergencyContactPhone) === digits(form.parentPhone))
+  const asked = fieldsFor(fields, SECTION_OF_STEP[step]);
+  for (const f of asked) {
+    const message = fieldError(form, f, now);
+    if (message) e[f.key] = message;
+  }
+  if (step === 1) {
+    const has = (key: string) => asked.some((f) => f.key === key);
+    if (has("parentPhone") && has("emergencyContactPhone") && !e.parentPhone && !e.emergencyContactPhone
+      && form.emergencyContactPhone && digits(form.emergencyContactPhone) === digits(form.parentPhone))
       e.emergencyContactPhone = "The emergency contact should be a different number from your own.";
-    if (form.address.trim().length > 0 && form.address.trim().length < 10)
-      e.address = "Enter the full home address (street, city, PIN), or leave it blank.";
-  } else {
+  } else if (step === 2) {
     const slots = form.batchType === "group" ? GROUP_SLOTS_PER_DAY : 1;
     if (!form.courseInterest) e.courseInterest = "Select a course to continue.";
     if (!form.batchType) e.batchType = "Select group or individual batch.";
@@ -198,10 +273,14 @@ export function validateStep(form: EnrollmentForm, step: number, now: Date = new
 export const hasErrors = (e: FieldErrors) => Object.values(e).some(Boolean);
 
 /** The answers JSON the backend stores (same shape the web form submits). */
-export function toAnswers(form: EnrollmentForm, timeZoneId: string): Record<string, unknown> {
+export function toAnswers(form: EnrollmentForm, timeZoneId: string, fields: EnrollmentField[] = LEGACY_FIELDS): Record<string, unknown> {
   const orderedDays = SCHEDULE_DAYS.filter((d) => form.preferredDays.includes(d));
   const earliest = orderedDays.flatMap((d) => splitSlots(form.dayTimes[d])).sort()[0] ?? "";
-  return { ...form, preferredDays: orderedDays, preferredTime: timeBucket(earliest), timeZoneId };
+  // Send only the questions this academy asks.
+  const known = new Set([...LEGACY_FIELDS, ...fields].map((f) => f.key).concat("alternatePhone", "city"));
+  const asked = new Set(fields.filter((f) => f.enabled).map((f) => f.key));
+  const answers = Object.fromEntries(Object.entries(form).filter(([key]) => !known.has(key) || asked.has(key)));
+  return { ...answers, preferredDays: orderedDays, preferredTime: timeBucket(earliest), timeZoneId };
 }
 
 /** A real email as-is; the internal mobile-login key (…@no-email.invalid) becomes "". */
