@@ -26,7 +26,11 @@ test("join opens the configured minutes before the start and closes 3 hours afte
   assert.equal(isJoinable(session({ scheduledStartAtUtc: at(30) }), 10, now), false);
   assert.equal(isJoinable(session({ scheduledStartAtUtc: at(30) }), 45, now), true);
   assert.equal(isJoinable(session({ scheduledStartAtUtc: at(-179) }), 10, now), true);
-  assert.equal(isJoinable(session({ scheduledStartAtUtc: at(-181) }), 10, now), false);
+  // Not started yet: open until midnight India time (18:30 UTC) of its day, then closed.
+  assert.equal(isJoinable(session({ scheduledStartAtUtc: at(-181) }), 10, now), true);
+  assert.equal(isJoinable(session({ scheduledStartAtUtc: at(-181) }), 10, new Date("2026-10-20T18:29:00Z")), true);
+  assert.equal(isJoinable(session({ scheduledStartAtUtc: at(-181) }), 10, new Date("2026-10-20T18:30:00Z")), false);
+  assert.equal(isJoinable(session({ status: "InProgress", scheduledStartAtUtc: at(-181) }), 10, now), false);
   assert.equal(isJoinable(session({ status: "Cancelled" }), 10, now), false);
   assert.equal(isJoinable(session({ status: "Rescheduled" }), 10, now), false);
   assert.equal(isJoinable(session({ status: "InProgress", scheduledStartAtUtc: at(-10) }), 10, now), true);

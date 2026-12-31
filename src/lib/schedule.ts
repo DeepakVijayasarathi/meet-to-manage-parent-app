@@ -9,12 +9,23 @@ const JOINABLE: ApiClassSession["status"][] = ["Scheduled", "InProgress", "Carri
 
 export const DEFAULT_JOIN_OPENS_MINUTES = 10;
 
-/** Join opens `opensMinutesBefore` before the start (the academy's app config) and closes JOIN_GRACE_MINUTES after it. */
+/** The midnight (academy time, India: UTC+5:30, no daylight saving) that ends the day `at` falls on.
+ *  A class nobody has started stays open until then (backend: ClassDay.EndOfDayUtc). */
+export function endOfClassDay(at: Date): number {
+  const offset = 330 * 60_000;
+  const day = 24 * 60 * 60_000;
+  return (Math.floor((at.getTime() + offset) / day) + 1) * day - offset;
+}
+
+/** Join opens `opensMinutesBefore` before the start (the academy's app config) and closes JOIN_GRACE_MINUTES
+ *  after it -- or, for a class not yet started, at midnight of its day if that is later. */
 export function isJoinable(s: ApiClassSession, opensMinutesBefore: number = DEFAULT_JOIN_OPENS_MINUTES, now: Date = new Date()): boolean {
   if (!JOINABLE.includes(s.status)) return false;
   const start = new Date(s.scheduledStartAtUtc).getTime();
   const t = now.getTime();
-  return t >= start - opensMinutesBefore * 60_000 && t < start + JOIN_GRACE_MINUTES * 60_000;
+  let closes = start + JOIN_GRACE_MINUTES * 60_000;
+  if (s.status !== "InProgress") closes = Math.max(closes, endOfClassDay(new Date(start)));
+  return t >= start - opensMinutesBefore * 60_000 && t < closes;
 }
 
 /** A scheduled class whose Join window hasn't opened yet; the UI shows a locked button instead of hiding Join. */
