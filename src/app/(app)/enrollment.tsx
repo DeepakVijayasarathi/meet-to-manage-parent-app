@@ -6,18 +6,30 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { errorMessage } from "@/api/client";
-import { getCourseOptions, getMyAccount, submitEnrollment } from "@/api/parent";
+import { getCourseOptions, getEnrollmentFields, getMyAccount, submitEnrollment } from "@/api/parent";
 import { KeyboardSafe, KeyboardSpacer, scrollFocusedInputIntoView } from "@/components/keyboard";
 import { CheckRow, DateField, Field, Pills, SelectField, Stepper, TextField } from "@/components/form";
 import { Button, Card, IconTile } from "@/components/ui";
 import {
   DAYS_PER_WEEK_OPTIONS, GROUP_SLOTS_PER_DAY, SCHEDULE_DAYS, classHoursLabel, deviceTimeZone, emptyForm, hasErrors,
-  isAcademyClock, realEmail, slotLabel, splitSlots, timeOptionsFor, toAnswers, validateStep, zoneCity,
-  type BatchType, type EnrollmentForm, type FieldErrors,
+  isAcademyClock, realEmail, slotLabel, LEGACY_FIELDS, ageFromDob, answerOf, fieldsFor, optionLabel, splitSlots, timeOptionsFor, toAnswers, validateStep, zoneCity,
+  type BatchType, type EnrollmentField, type EnrollmentForm, type FieldErrors,
 } from "@/lib/enrollment";
 import { useChildren } from "@/lib/queries";
 import { fonts, radius, space, type, useColors } from "@/lib/theme";
 import { useRequiredSession } from "@/state/session";
+
+const PLACEHOLDERS: Record<string, string> = {
+  childName: "e.g. Aarav Kapoor",
+  grade: "e.g. Pre-K, Grade 2",
+  schoolName: "e.g. Green Valley School",
+  parentName: "e.g. Priya Kapoor",
+  parentEmail: "you@email.com",
+  emergencyContactName: "Another guardian / relative",
+  address: "Street, city, state, PIN",
+  allergies: "e.g. None, or specify allergies",
+  notes: "Learning style, goals…",
+};
 
 const STEPS = ["Student details", "Parent & contact", "Course & consent"] as const;
 
@@ -38,6 +50,10 @@ export default function Enrollment() {
   const existing = children.data?.find((c) => c.id === childId);
   const account = useQuery({ queryKey: ["account", session.token], queryFn: () => getMyAccount(session.token) });
   const courses = useQuery({ queryKey: ["course-options", session.token], queryFn: () => getCourseOptions(session.token) });
+
+  // Which questions this academy asks. A server without the list gets the standard form.
+  const fieldList = useQuery({ queryKey: ["enrollment-fields", session.token], queryFn: () => getEnrollmentFields(session.token) });
+  const fields = fieldList.data?.length ? fieldList.data : LEGACY_FIELDS;
 
   const [step, setStep] = useState(0);
   const [form, setForm] = useState<EnrollmentForm>(() => ({ ...emptyForm(), parentName: session.userName }));
@@ -64,7 +80,7 @@ export default function Enrollment() {
   }, [account.data, account.isPending, children.isPending, existing, prefilled]);
 
   const submit = useMutation({
-    mutationFn: () => submitEnrollment(session.token, toAnswers(form, zone), existing?.id),
+    mutationFn: () => submitEnrollment(session.token, toAnswers(form, zone, fields), existing?.id),
     onSuccess: () => {
       for (const key of ["dashboard", "children", "schedule", "schedule-month"]) void queryClient.invalidateQueries({ queryKey: [key, session.token] });
     },
@@ -82,7 +98,8 @@ export default function Enrollment() {
   }
 
   function onNext() {
-    const e = validateStep(form, step);
+    if (fieldList.isPending) return;
+    const e = validateStep(form, step, new Date(), fields);
     setErrors(e);
     if (!hasErrors(e)) go(step + 1);
   }
@@ -90,7 +107,7 @@ export default function Enrollment() {
   function onSubmit() {
     // Back-and-edit can invalidate an earlier step: re-check all of them.
     for (const target of [0, 1, 2]) {
-      const e = validateStep(form, target);
+      const e = validateStep(form, target, new Date(), fields);
       if (hasErrors(e)) { setErrors(e); go(target); return; }
     }
     submit.mutate();
@@ -146,6 +163,45 @@ export default function Enrollment() {
     clearSchedule();
   }
 
+  function renderField(f: EnrollmentField) {
+    const key = f.key as keyof EnrollmentForm;
+    const value = answerOf(form, f.key);
+    const error = errors[f.key];
+    const set = (v: string) => update(key, v as never);
+    const age = f.key === "dob" ? ageFromDob(value) : null;
+    return (
+      <Field
+        key={f.key}
+        label={f.required ? f.label : `${f.label} (optional)`}
+        required={f.required}
+        error={error}
+        hint={age === null ? undefined : `Age: ${age} year${age === 1 ? "" : "s"}`}
+      >
+        {f.type === "select" ? (
+          <Pills
+            options={(f.options ?? []).map((o) => ({ value: o, label: optionLabel(f.key, o) }))}
+            value={value}
+            // Tapping the chosen pill again clears an optional answer.
+            onChange={(v) => set(!f.required && v === value ? "" : v)}
+          />
+        ) : f.type === "date" ? (
+          <DateField value={value} onChange={set} placeholder={`Select ${f.label.toLowerCase()}`} maximumDate={f.key === "dob" ? new Date() : undefined} error={!!error} />
+        ) : (
+          <TextField
+            value={value}
+            onChangeText={set}
+            placeholder={PLACEHOLDERS[f.key] ?? (f.type === "phone" ? "+91 98765 43210" : undefined)}
+            multiline={f.type === "textarea"}
+            keyboardType={f.type === "phone" ? "phone-pad" : f.type === "email" ? "email-address" : "default"}
+            autoCapitalize={f.type === "email" ? "none" : f.type === "text" ? "words" : "sentences"}
+            autoComplete={f.key === "parentPhone" ? "tel" : f.key === "parentEmail" ? "email" : undefined}
+            error={!!error}
+          />
+        )}
+      </Field>
+    );
+  }
+
   const firstName = (existing?.firstName ?? form.childName.trim().split(" ")[0]) || "your child";
 
   if (submit.isSuccess) {
@@ -177,60 +233,11 @@ export default function Enrollment() {
 
         <Stepper steps={STEPS} current={step} />
 
-        {step === 0 && (
-          <Card style={styles.section}>
-            <Field label="Student's full name" required error={errors.childName}>
-              <TextField value={form.childName} onChangeText={(v) => update("childName", v)} placeholder="e.g. Aarav Kapoor" autoCapitalize="words" error={!!errors.childName} />
-            </Field>
-            <Field label="Date of birth" required error={errors.dob}>
-              <DateField value={form.dob} onChange={(v) => update("dob", v)} placeholder="Select date of birth" maximumDate={new Date()} error={!!errors.dob} />
-            </Field>
-            <Field label="Gender" required error={errors.gender}>
-              <Pills options={[{ value: "female", label: "Female" }, { value: "male", label: "Male" }, { value: "other", label: "Other" }]} value={form.gender} onChange={(v) => update("gender", v)} />
-            </Field>
-            <Field label="Grade / class" required error={errors.grade}>
-              <TextField value={form.grade} onChangeText={(v) => update("grade", v)} placeholder="e.g. Pre-K, Grade 2" error={!!errors.grade} />
-            </Field>
-            <Field label="Current school" required error={errors.schoolName}>
-              <TextField value={form.schoolName} onChangeText={(v) => update("schoolName", v)} placeholder="e.g. Green Valley School" autoCapitalize="words" error={!!errors.schoolName} />
-            </Field>
-            <Field label="Prior experience in this subject">
-              <Pills
-                options={[{ value: "none", label: "Complete beginner" }, { value: "some", label: "Some exposure" }, { value: "confident", label: "Confident" }]}
-                value={form.priorExperience}
-                onChange={(v) => update("priorExperience", form.priorExperience === v ? "" : v)}
-              />
-            </Field>
-          </Card>
-        )}
-
-        {step === 1 && (
-          <Card style={styles.section}>
-            <Field label="Parent / guardian name" required error={errors.parentName}>
-              <TextField value={form.parentName} onChangeText={(v) => update("parentName", v)} placeholder="e.g. Priya Kapoor" autoCapitalize="words" error={!!errors.parentName} />
-            </Field>
-            <Field label="Relationship to student" required error={errors.relationship}>
-              <Pills
-                options={[{ value: "mother", label: "Mother" }, { value: "father", label: "Father" }, { value: "guardian", label: "Guardian" }, { value: "other", label: "Other" }]}
-                value={form.relationship}
-                onChange={(v) => update("relationship", v)}
-              />
-            </Field>
-            <Field label="Contact number" required error={errors.parentPhone}>
-              <TextField value={form.parentPhone} onChangeText={(v) => update("parentPhone", v)} placeholder="+91 98765 43210" keyboardType="phone-pad" autoComplete="tel" error={!!errors.parentPhone} />
-            </Field>
-            <Field label="Email (optional)" error={errors.parentEmail}>
-              <TextField value={form.parentEmail} onChangeText={(v) => update("parentEmail", v)} placeholder="you@email.com" keyboardType="email-address" autoCapitalize="none" autoComplete="email" error={!!errors.parentEmail} />
-            </Field>
-            <Field label="Emergency contact name" required error={errors.emergencyContactName}>
-              <TextField value={form.emergencyContactName} onChangeText={(v) => update("emergencyContactName", v)} placeholder="Another guardian / relative" autoCapitalize="words" error={!!errors.emergencyContactName} />
-            </Field>
-            <Field label="Emergency contact number" required error={errors.emergencyContactPhone}>
-              <TextField value={form.emergencyContactPhone} onChangeText={(v) => update("emergencyContactPhone", v)} placeholder="+91 98765 43210" keyboardType="phone-pad" error={!!errors.emergencyContactPhone} />
-            </Field>
-            <Field label="Home address (optional)" error={errors.address}>
-              <TextField value={form.address} onChangeText={(v) => update("address", v)} placeholder="Street, city, state, PIN" multiline error={!!errors.address} />
-            </Field>
+        {step < 2 && (
+          <Card key={step} style={styles.section}>
+            {fieldList.isPending
+              ? <Text style={[type.caption, { color: colors.muted }]}>Loading the form…</Text>
+              : fieldsFor(fields, step === 0 ? "student" : "parent").map(renderField)}
           </Card>
         )}
 
@@ -324,12 +331,7 @@ export default function Enrollment() {
               <Field label="Preferred start date" required error={errors.startDate}>
                 <DateField value={form.startDate} onChange={(v) => update("startDate", v)} placeholder="When should classes start?" minimumDate={new Date()} error={!!errors.startDate} />
               </Field>
-              <Field label="Allergies or medical notes (optional)">
-                <TextField value={form.allergies} onChangeText={(v) => update("allergies", v)} placeholder="e.g. None, or specify allergies" multiline />
-              </Field>
-              <Field label="Anything else we should know? (optional)">
-                <TextField value={form.notes} onChangeText={(v) => update("notes", v)} placeholder="Learning style, goals…" multiline />
-              </Field>
+              {fieldsFor(fields, "other").map(renderField)}
               <CheckRow checked={form.consent} onChange={(v) => update("consent", v)} error={!!errors.consent}>
                 I confirm the details above are correct, and I consent to my child attending online classes that may be recorded for learning and quality purposes, per Meet to Manage&apos;s terms.
               </CheckRow>
